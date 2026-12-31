@@ -2096,4 +2096,53 @@ export const SCENE_RULES: Rule[] = [
       }
     },
   },
+  {
+    id: "position-item-size",
+    category: "correctness",
+    severity: "error",
+    title: "Wrong itemSize for standard BufferGeometry attribute",
+    message: "A standard BufferGeometry attribute uses a fixed number of components per vertex; the wrong itemSize scrambles vertex data.",
+    fix: "Use the standard itemSize: position 3, normal 3, uv 2, tangent 4, color 3 or 4.",
+    check(ctx, report) {
+      const expected: Record<string, readonly number[]> = {
+        position: [3],
+        normal: [3],
+        uv: [2],
+        tangent: [4],
+        color: [3, 4],
+      };
+      for (const f of ctx.three) {
+        for (const m of f.text.matchAll(/\.setAttribute\s*\(/g)) {
+          const a = callArgs(f.text, (m.index ?? 0) + m[0].length - 1);
+          if (!a) continue;
+          const parts = splitTop(f.text.slice(a.start, a.end));
+          const nameMatch = parts[0] && /^\s*['"](position|normal|uv|tangent|color)['"]\s*$/.exec(parts[0].text);
+          const attrPart = parts[1];
+          if (!nameMatch || !attrPart) continue;
+          const attrName = nameMatch[1] as string;
+          const allowed = expected[attrName];
+          if (!allowed) continue;
+          const ctor = /new\s+(?:[\w$]+\.)?(?:[A-Z]\w*)?BufferAttribute\s*\(/.exec(attrPart.text);
+          if (!ctor) continue;
+          const inner = callArgs(attrPart.text, ctor.index + ctor[0].length - 1);
+          if (!inner) continue;
+          const sizePart = splitTop(attrPart.text.slice(inner.start, inner.end))[1];
+          const sizeMatch = sizePart && /^\s*(\d+)\s*$/.exec(sizePart.text);
+          if (!sizeMatch) continue;
+          const size = Number(sizeMatch[1]);
+          if (allowed.includes(size)) continue;
+          const glslType = size === 1 ? "(?:float|int|uint)" : `[iub]?vec${size}`;
+          const shaderDecl = new RegExp(
+            String.raw`\b(?:attribute|in)\s+(?:(?:lowp|mediump|highp)\s+)?${glslType}\s+${attrName}\b`,
+          );
+          if (shaderDecl.test(ctx.all) || ctx.files.some((file) => shaderDecl.test(file.text))) continue;
+          const want = allowed.join(" or ");
+          report(f, m.index ?? 0, {
+            message: `Attribute '${attrName}' expects itemSize ${want}, not ${size}; vertices will be read from the wrong offsets.`,
+            fix: `Pass ${allowed[0]} as the itemSize for '${attrName}': new THREE.BufferAttribute(array, ${allowed[0]}).`,
+          });
+        }
+      }
+    },
+  },
 ];
